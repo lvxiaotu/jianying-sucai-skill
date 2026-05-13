@@ -1,0 +1,4 @@
+interface:
+  display_name: "JianYing External Search"
+  short_description: "External-first JianYing online asset bridge"
+  default_prompt: "Use $jianying-external-search to source JianYing online assets before local lookup for a draft editing task."

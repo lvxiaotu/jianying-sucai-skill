@@ -1,0 +1,43 @@
+{
+  "method": "POST",
+  "url": "https://lv-pc-api-sinfonlineb.ulikecam.com/lv/v1/pc/search/templates",
+  "query": {},
+  "headers": {
+    "App-Sdk-Version": "167.0.0",
+    "Content-Type": "application/json",
+    "appid": "3704",
+    "appvr": "10.5.0",
+    "ch": "jianyingpro_0",
+    "lan": "zh-hans",
+    "loc": "cn",
+    "pf": "4",
+    "sign-ver": "1",
+    "tdid": "7012563561417",
+    "X-SS-DP": "3704",
+    "User-Agent": "Cronet/TTNetVersion:fc5bce71 2024-12-31 QuicVersion:55af8b7a 2024-11-18",
+    "Accept-Encoding": "gzip, deflate"
+  },
+  "body": {
+    "channels": [
+      "lv_template"
+    ],
+    "count": 32,
+    "cursor": 0,
+    "extra": null,
+    "filter_paid_template": false,
+    "filters": {
+      "duration": [],
+      "fragment_count": [],
+      "screen_style": [
+        "landscape",
+        "portrait"
+      ],
+      "sub_category_ids": []
+    },
+    "keyword": "当年",
+    "search_entrance": "pc_edit_page",
+    "search_id": "",
+    "search_source": "input",
+    "sort_type": 0
+  }
+}

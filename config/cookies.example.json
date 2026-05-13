@@ -1,0 +1,59 @@
+{
+  "verify_ssl": true,
+  "download_layout": "by_type",
+  "default_query": {
+    "effect_sdk_version": "21.2.0",
+    "channel": "jianyingpro_0",
+    "aid": "3704",
+    "version_name": "10.5.0",
+    "language": "zh-Hans",
+    "region": "CN",
+    "device_platform": "windows",
+    "biz_id": "2",
+    "version_code_num": "656640",
+    "device_type": "x86_64",
+    "device_id": "7012563561417"
+  },
+  "default_headers": {
+    "Content-Type": "application/json",
+    "charset": "utf-8",
+    "appvr": "10.5.0",
+    "lan": "zh-Hans",
+    "loc": "CN",
+    "pf": "4",
+    "sign-ver": "1",
+    "tdid": "7012563561417",
+    "X-SS-DP": "3704",
+    "User-Agent": "Cronet/TTNetVersion:fc5bce71 2024-12-31 QuicVersion:55af8b7a 2024-11-18",
+    "Accept-Encoding": "gzip, deflate"
+  },
+  "auth": {
+    "cookie": "Cookie: passport_csrf_token=...; secure; expires=...; domain=.ulikecam.com; path=/; ...",
+    "sign": "",
+    "x_ss_stub": "",
+    "x_tt_trace_id": "",
+    "x_helios": "",
+    "x_medusa": "",
+    "business_sign_version": "v2"
+  },
+  "replicate_auth": {
+    "app_sdk_version": "167.0.0",
+    "appid": "3704",
+    "appvr": "10.5.0",
+    "channel_header": "jianyingpro_0",
+    "lan": "zh-hans",
+    "loc": "cn",
+    "pf": "4",
+    "sign_ver": "1",
+    "tdid": "7012563561417",
+    "x_ss_dp": "3704",
+    "user_agent": "Cronet/TTNetVersion:fc5bce71 2024-12-31 QuicVersion:55af8b7a 2024-11-18",
+    "accept_encoding": "gzip, deflate",
+    "x_neptune": "",
+    "cookie": "Cookie: passport_csrf_token=...; secure; expires=...; domain=.ulikecam.com; path=/; ...",
+    "device_time_by_endpoint": {},
+    "x_tt_trace_id_by_endpoint": {},
+    "sign_by_endpoint": {}
+  },
+  "headers": {}
+}

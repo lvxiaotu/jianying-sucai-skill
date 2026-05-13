@@ -1,0 +1,44 @@
+{
+  "method": "POST",
+  "url": "https://lv-pc-api-sinfonlineb.ulikecam.com/lv/v1/search/songs",
+  "query": {
+    "effect_sdk_version": "21.2.0",
+    "channel": "jianyingpro_0",
+    "aid": "3704",
+    "opengl_version": "3.3",
+    "device_id": "7012563561417",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12600KF",
+    "version_name": "10.5.0",
+    "language": "zh-Hans",
+    "region": "CN",
+    "version_code": "10.5.0",
+    "device_platform": "windows",
+    "biz_id": "2",
+    "subdivision_id": "",
+    "gpu": "NVIDIA GeForce RTX 4060",
+    "version_code_num": "656640",
+    "device_type": "x86_64",
+    "device_info": "{\"cpu\":\"12th Gen Intel(R) Core(TM) i5-12600KF\",\"gpu\":\"NVIDIA GeForce RTX 4060\",\"nv_driver_branch_version\":\"591.86\",\"os_version\":\"10.0.26200\",\"pc_gl_driver_version\":\"32.0.15.9186\",\"pc_gl_vendor\":\"NVIDIA\",\"pc_gl_version\":\"3.3\",\"version_code\":\"656640\"}"
+  },
+  "headers": {
+    "Business-Sign-Version": "v2",
+    "Content-Type": "application/json",
+    "appvr": "10.5.0",
+    "charset": "utf-8",
+    "lan": "zh-Hans",
+    "loc": "CN",
+    "pf": "4",
+    "sign-ver": "1",
+    "tdid": "7012563561417",
+    "X-SS-DP": "3704",
+    "User-Agent": "Cronet/TTNetVersion:fc5bce71 2024-12-31 QuicVersion:55af8b7a 2024-11-18",
+    "Accept-Encoding": "gzip, deflate"
+  },
+  "body": {
+    "count": 50,
+    "filter_paid_type": [],
+    "keyword": "安静",
+    "offset": 0,
+    "scene": 0
+  }
+}
