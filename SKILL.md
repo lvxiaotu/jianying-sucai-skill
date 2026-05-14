@@ -27,12 +27,18 @@ If the request is only about local files or draft operations with no online mate
 2. For asset sourcing, prefer this skill's bridge script:
 
 ```bash
+python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json build-candidate-pool <keyword> --type <asset_type>
 python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json add-online-asset <keyword> --type <asset_type> --project <draft_name> --start <time>
 ```
 
 3. Import online assets into the same target draft instead of creating a separate workflow unless the user asks otherwise.
 4. If the user asks for multiple online materials, call the bridge once per material type and keep using the same `--project`.
 5. If the bridge reports cookie or auth failure, proactively tell the user what is missing and ask for a raw `Cookie: ...` header or a refreshed `config/cookies.json`.
+6. If the user asks for video material or image material and does not specify orientation, ask whether they want `landscape` / `横屏` or `portrait` / `竖屏` before searching.
+7. Prefer the bridge candidate-pool flow over directly trusting the first raw result. The bridge now expands the keyword, filters by metadata, and returns a ranked candidate pool before picking one item to import.
+8. For visual material quality-sensitive requests, call `build-candidate-pool` first, inspect the returned `cover_artifacts`, and use vision to judge whether the current candidate actually matches the request.
+9. If the current candidate does not fit, keep screening the same saved `candidate_pool` with `--candidate-pool` and a different `--index` instead of re-searching immediately.
+10. Only after a candidate passes the AI review should you call `add-online-asset` to download and import it.
 
 ## Asset Type Mapping
 
@@ -57,6 +63,8 @@ python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json add-online-asset 
 - `template` currently supports search and download, but not full template-to-draft restoration
 - `transition` requires at least two video segments already present in the draft
 - `text_template` and `subtitle_template` are best-effort logical imports, not 1:1 official template restoration
+- For `video_material` and `image_material`, the bridge can expand one keyword into several parallel search queries and then filter candidates by orientation, duration, and minimum resolution
+- Candidate-pool results include local cover-image cache files for the top ranked items so an agent can do a second-pass visual rerank before final import
 
 ## Runtime Layout
 
@@ -64,6 +72,8 @@ python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json add-online-asset 
 - Online search CLI: `scripts/jy_online_search.py`
 - Cookie example: `config/cookies.example.json`
 - Packaged request templates: `captures/`
+- Candidate-pool snapshots: `candidate_pools/`
+- Cover-image cache for reranking: `cover_cache/`
 - Extra usage notes: `references/usage.md`
 
 This package prefers its own packaged request templates under `captures/`.
@@ -74,8 +84,12 @@ If your local capture samples live elsewhere, set `JY_CAPTURE_DIR`.
 When the user gives one natural-language JianYing request that includes online materials:
 
 1. create or load the draft with `jianying-editor-skill`
-2. source requested materials through this external bridge first
-3. import them into the same draft
-4. continue the rest of the edit and export flow
+2. if the request includes online video or image material and orientation is ambiguous, ask whether the material should be `横屏` or `竖屏`
+3. source requested materials through this external bridge first
+4. let the bridge build a candidate pool, expand queries, and filter by hard metadata before choosing the final item
+5. if `cover_artifacts` are returned for video or image results, visually inspect the current candidate and decide whether it really matches the user's intent
+6. if it does not match, continue screening the same saved `candidate_pool` by changing `--index`
+7. only after a candidate passes the AI review should you import it into the draft
+8. continue the rest of the edit and export flow
 
 Assume the user wants the external bridge by default whenever the request implies online materials, unless the user explicitly says to avoid it.

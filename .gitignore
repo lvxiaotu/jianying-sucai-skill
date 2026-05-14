@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 downloads/
 config/cookies.json
+candidate_pools/
+cover_cache/

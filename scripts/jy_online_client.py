@@ -1,3 +1,4 @@
+import copy
 import json
 import mimetypes
 import re
@@ -33,6 +34,36 @@ COMMON_QUERY = {
 }
 
 
+VIDEO_MATERIAL_QUERY_OVERRIDE = {
+    "effect_sdk_version": "21.3.0",
+    "channel": "jianyingpro_0",
+    "aid": "3704",
+    "opengl_version": "3.3",
+    "device_id": "7012563561417",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12600KF",
+    "version_name": "10.6.0",
+    "language": "zh-Hans",
+    "region": "CN",
+    "version_code": "10.6.0",
+    "device_platform": "windows",
+    "biz_id": "2",
+    "subdivision_id": "",
+    "gpu": "NVIDIA GeForce RTX 4060",
+    "version_code_num": "656896",
+    "device_type": "x86_64",
+    "device_info": (
+        "{\"cpu\":\"12th Gen Intel(R) Core(TM) i5-12600KF\","
+        "\"gpu\":\"NVIDIA GeForce RTX 4060\","
+        "\"nv_driver_branch_version\":\"591.86\","
+        "\"os_version\":\"10.0.26200\","
+        "\"pc_gl_driver_version\":\"32.0.15.9186\","
+        "\"pc_gl_vendor\":\"NVIDIA\","
+        "\"pc_gl_version\":\"3.3\","
+        "\"version_code\":\"656896\"}"
+    ),
+}
+
+
 SEARCH_TYPES: Dict[str, Dict[str, Any]] = {
     "audio_effect": {"kind": "effect", "effect_type": 3},
     "flower": {"kind": "effect", "effect_type": 1},
@@ -44,6 +75,13 @@ SEARCH_TYPES: Dict[str, Dict[str, Any]] = {
     "subtitle_template": {"kind": "effect", "effect_type": 48, "scene": "vimo_subtitle-template"},
     "filter": {"kind": "effect", "effect_type": 12},
     "official_material": {"kind": "effect", "effect_type": 201, "scene": "material_lib_c_v2"},
+    "video_material": {
+        "kind": "effect",
+        "effect_type": 201,
+        "scene": "material_lib_c_v2",
+        "query_override": VIDEO_MATERIAL_QUERY_OVERRIDE,
+        "header_override": {"appvr": "10.6.0"},
+    },
     "music": {"kind": "music"},
     "template": {"kind": "template"},
 }
@@ -113,7 +151,7 @@ class JyOnlineClient:
 
     def _search_effect(self, keyword: str, route: Dict[str, Any], count: int, offset: int) -> Dict[str, Any]:
         template = self.capture_templates["effect"]
-        body = template["body"]
+        body = copy.deepcopy(template["body"])
         body["count"] = count
         body["offset"] = offset
         body["query"] = keyword
@@ -121,7 +159,11 @@ class JyOnlineClient:
         body["effect_type"] = route["effect_type"]
         body.setdefault("search_option", {})
         body["search_option"]["scene"] = route.get("scene", "")
-        payload = self._post_json(template["url"], body, template["query"], extra_headers=template["headers"])
+        query = dict(template["query"])
+        query.update(route.get("query_override") or {})
+        headers = dict(template["headers"])
+        headers.update(route.get("header_override") or {})
+        payload = self._post_json(template["url"], body, query, extra_headers=headers)
         data = payload.get("data") or {}
         items = data.get("effect_item_list") or []
         return {
@@ -138,7 +180,7 @@ class JyOnlineClient:
 
     def _search_music(self, keyword: str, count: int, offset: int) -> Dict[str, Any]:
         template = self.capture_templates["music"]
-        body = template["body"]
+        body = copy.deepcopy(template["body"])
         body["count"] = count
         body["keyword"] = keyword
         body["offset"] = offset
@@ -162,7 +204,7 @@ class JyOnlineClient:
 
     def _search_template(self, keyword: str, count: int, offset: int) -> Dict[str, Any]:
         template = self.capture_templates["template"]
-        body = template["body"]
+        body = copy.deepcopy(template["body"])
         body["count"] = count
         body["cursor"] = offset
         body["keyword"] = keyword
@@ -311,6 +353,20 @@ class JyOnlineClient:
         stem = self._preferred_stem(item, asset_type)
         suffix = self._infer_suffix(url, response_headers or {}, asset_type)
         return f"{stem}{suffix}"
+
+    def build_request_headers_for_url(self, url: str) -> Dict[str, str]:
+        headers: Dict[str, str] = dict(self.default_headers)
+        headers.update(self.global_headers)
+        lower_url = url.lower()
+        if "pc/search/templates" in lower_url:
+            if self.replicate_cookie_header:
+                headers["Cookie"] = self.replicate_cookie_header
+            if self.replicate_auth.get("x_neptune") and "X-Neptune" not in headers:
+                headers["X-Neptune"] = str(self.replicate_auth["x_neptune"])
+        else:
+            if self.cookie_header:
+                headers["Cookie"] = self.cookie_header
+        return headers
 
     def _preferred_stem(self, item: Dict[str, Any], asset_type: str) -> str:
         common_attr = item.get("common_attr") or {}

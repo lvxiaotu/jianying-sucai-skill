@@ -8,6 +8,8 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = SKILL_ROOT / "config"
 DOWNLOAD_DIR = SKILL_ROOT / "downloads"
 CAPTURE_TEMPLATE_DIR = SKILL_ROOT / "captures"
+CANDIDATE_POOL_DIR = SKILL_ROOT / "candidate_pools"
+COVER_CACHE_DIR = SKILL_ROOT / "cover_cache"
 COOKIE_CONFIG_PATH = CONFIG_DIR / "cookies.json"
 COOKIE_EXAMPLE_PATH = CONFIG_DIR / "cookies.example.json"
 
@@ -88,6 +90,8 @@ def ensure_runtime_dirs() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CAPTURE_TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
+    CANDIDATE_POOL_DIR.mkdir(parents=True, exist_ok=True)
+    COVER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def ensure_cookie_template() -> Path:
@@ -209,3 +213,13 @@ def get_download_dir_for_type(asset_type: str) -> Path:
     target = DOWNLOAD_DIR / safe_type
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def get_candidate_pool_dir() -> Path:
+    ensure_runtime_dirs()
+    return CANDIDATE_POOL_DIR
+
+
+def get_cover_cache_dir() -> Path:
+    ensure_runtime_dirs()
+    return COVER_CACHE_DIR

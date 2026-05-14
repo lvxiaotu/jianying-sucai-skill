@@ -42,6 +42,27 @@ python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json add-online-asset 
 python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json add-online-asset 天空 --type video_material --project 成片草稿 --start 5s
 ```
 
+Candidate-pool based video search with hard filtering:
+
+```bash
+python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json build-candidate-pool 烟花 --type video_material --orientation landscape --min-duration 8s
+```
+
+This returns:
+
+- expanded parallel search keywords
+- a ranked `candidate_pool`
+- hard filter stats
+- `candidate_pool_path` for a saved JSON snapshot
+- `cover_artifacts` for the top ranked covers
+
+Then let AI inspect the candidate pool. If the first candidate does not fit, continue screening the same saved pool instead of searching again:
+
+```bash
+python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json resolve-online-asset --type video_material --candidate-pool <candidate_pool_path> --index 1
+python <SKILL_ROOT>/scripts/jianying_external_bridge.py --json add-online-asset --type video_material --candidate-pool <candidate_pool_path> --index 1 --project 成片草稿 --start 5s
+```
+
 ## Cookie handling
 
 If the API reports auth failure, either:

@@ -3,12 +3,12 @@ import json
 import os
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
 SEARCH_TYPE_ALIASES = {
-    "video_material": "official_material",
     "image_material": "official_material",
 }
 
@@ -179,6 +179,7 @@ def _load_online_modules():
     online_root = _find_online_skill_root()
     _add_sys_path(online_root / "scripts", front=False)
 
+    import jy_candidate_pool as candidate_pool  # type: ignore
     from jy_online_client import JyOnlineClient  # type: ignore
     from jy_online_config import COOKIE_EXAMPLE_PATH, load_cookie_config  # type: ignore
     from jy_online_errors import (  # type: ignore
@@ -191,6 +192,7 @@ def _load_online_modules():
     return {
         "root": online_root,
         "client_cls": JyOnlineClient,
+        "candidate_pool": candidate_pool,
         "load_cookie_config": load_cookie_config,
         "resolve_bridge_index": _resolve_bridge_index,
         "errors": {
@@ -210,11 +212,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
 
+    pool_parser = subparsers.add_parser(
+        "build-candidate-pool",
+        help="Search online assets and return a ranked candidate pool without downloading",
+    )
+    _add_asset_args(pool_parser)
+
     resolve_parser = subparsers.add_parser(
         "resolve-online-asset",
         help="Search and download an online asset to a local file",
     )
     _add_asset_args(resolve_parser)
+    _add_candidate_pool_arg(resolve_parser)
     resolve_parser.add_argument("--output-dir", default="", help="Override download directory")
 
     add_parser = subparsers.add_parser(
@@ -222,6 +231,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Search, download, and import an online asset into a JianYing project",
     )
     _add_asset_args(add_parser)
+    _add_candidate_pool_arg(add_parser)
     add_parser.add_argument("--project", required=True, help="JianYing draft name")
     add_parser.add_argument("--drafts-root", default="", help="Optional JianYing drafts root")
     add_parser.add_argument("--width", type=int, default=1920, help="Draft width")
@@ -252,6 +262,36 @@ def _add_asset_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--count", type=int, default=10, help="Search result count")
     parser.add_argument("--cookie", default="", help="Inline JianYing Cookie header")
     parser.add_argument("--cookie-config", default="", help="Path to cookies.json")
+    parser.add_argument(
+        "--orientation",
+        default="",
+        help='Preferred orientation for video/image assets: landscape, portrait, 16:9, 9:16, 横屏, 竖屏',
+    )
+    parser.add_argument(
+        "--min-duration",
+        default="",
+        help='Minimum duration for video assets, for example "8s"',
+    )
+    parser.add_argument(
+        "--cover-rerank-top",
+        type=int,
+        default=5,
+        help="How many top candidates should export cover images for later visual reranking",
+    )
+    parser.add_argument(
+        "--query-limit",
+        type=int,
+        default=5,
+        help="How many expanded queries to run in parallel",
+    )
+
+
+def _add_candidate_pool_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--candidate-pool",
+        default="",
+        help="Reuse an existing candidate pool JSON instead of running a fresh search",
+    )
 
 
 def _resolve_keyword(args: argparse.Namespace) -> str:
@@ -285,6 +325,36 @@ def _item_matches_media_kind(item: Dict[str, Any], preferred_kind: str) -> bool:
     if preferred_kind == "image":
         return bool(item.get("image")) or bool(item.get("item_urls")) or bool((item.get("common_attr") or {}).get("item_urls"))
     return False
+
+
+def _explicit_selection_requested(args: argparse.Namespace) -> bool:
+    if int(getattr(args, "index", 0) or 0) != 0:
+        return True
+    if str(getattr(args, "orientation", "") or "").strip():
+        return True
+    if str(getattr(args, "min_duration", "") or "").strip():
+        return True
+    return False
+
+
+def _prompt_orientation_if_needed(args: argparse.Namespace) -> None:
+    requested_type = str(getattr(args, "type", "") or "")
+    if requested_type not in {"video_material", "image_material", "official_material"}:
+        return
+    if str(getattr(args, "orientation", "") or "").strip():
+        return
+    if _explicit_selection_requested(args):
+        return
+    if not sys.stdin or not sys.stdin.isatty():
+        return
+
+    prompt = "在线视频/图片素材需要先确定方向，请输入 横屏 或 竖屏: "
+    try:
+        answer = input(prompt).strip()
+    except EOFError:
+        return
+    if answer:
+        args.orientation = answer
 
 
 def _resolve_selected_index(
@@ -438,6 +508,263 @@ def _extract_special_effect_duration_ms(item: Dict[str, Any]) -> int:
     return 0
 
 
+def _search_single_query(
+    client: Any,
+    *,
+    keyword: str,
+    search_type: str,
+    requested_type: str,
+    count: int,
+    candidate_pool_module: Any,
+) -> List[Dict[str, Any]]:
+    payload = client.search(keyword, search_type, count=count, offset=0)
+    items = payload.get("items") or []
+    candidates: List[Dict[str, Any]] = []
+    preferred_kind = _preferred_media_kind_for_type(requested_type)
+    for idx, item in enumerate(items):
+        if not _item_matches_media_kind(item, preferred_kind):
+            continue
+        candidate = candidate_pool_module.normalize_candidate(
+            item,
+            query=keyword,
+            asset_type=requested_type,
+            search_type=search_type,
+            fallback_index=idx,
+        )
+        candidates.append(candidate)
+    return candidates
+
+
+def _build_candidate_pool(args: argparse.Namespace, client: Any, online: Dict[str, Any], keyword: str) -> Dict[str, Any]:
+    candidate_pool_module = online["candidate_pool"]
+    requested_type = str(args.type)
+    search_type = _resolve_search_type(requested_type)
+    expanded_keywords = candidate_pool_module.expand_keywords(keyword, requested_type)[: max(int(args.query_limit or 1), 1)]
+
+    all_candidates: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=min(len(expanded_keywords), 4) or 1) as executor:
+        futures = [
+            executor.submit(
+                _search_single_query,
+                client,
+                keyword=query,
+                search_type=search_type,
+                requested_type=requested_type,
+                count=max(int(args.count or 10), 10),
+                candidate_pool_module=candidate_pool_module,
+            )
+            for query in expanded_keywords
+        ]
+        for future in as_completed(futures):
+            all_candidates.extend(future.result())
+
+    deduped = candidate_pool_module.dedupe_candidates(all_candidates)
+    min_duration_ms = candidate_pool_module.parse_duration_ms(str(getattr(args, "min_duration", "") or ""))
+    filtered, filter_stats = candidate_pool_module.filter_candidates(
+        deduped,
+        min_height=720,
+        min_duration_ms=min_duration_ms,
+        orientation=str(getattr(args, "orientation", "") or ""),
+    )
+
+    if not filtered:
+        filtered = deduped
+
+    ranked = candidate_pool_module.rank_candidates(
+        filtered,
+        keyword=keyword,
+        preferred_orientation=str(getattr(args, "orientation", "") or ""),
+    )
+    selected_index = min(max(int(getattr(args, "index", 0) or 0), 0), max(len(ranked) - 1, 0))
+    selected_candidate = ranked[selected_index] if ranked else {}
+
+    cover_artifacts = candidate_pool_module.save_cover_candidates(
+        ranked,
+        session=client.session,
+        verify_ssl=client.verify_ssl,
+        headers=client.build_request_headers_for_url("https://lv-api-sinfonlineb.ulikecam.com/artist/v1/effect/search"),
+        limit=max(int(getattr(args, "cover_rerank_top", 5) or 0), 0),
+    )
+
+    pool_payload = {
+        "keyword": keyword,
+        "asset_type": requested_type,
+        "search_type": search_type,
+        "preferred_orientation": str(getattr(args, "orientation", "") or ""),
+        "min_duration_ms": min_duration_ms,
+        "expanded_keywords": expanded_keywords,
+        "filter_stats": filter_stats,
+        "candidate_count_before": len(deduped),
+        "candidate_count_after": len(ranked),
+        "selected_index": selected_index,
+        "selected_candidate": selected_candidate,
+        "cover_artifacts": cover_artifacts,
+        "candidates": ranked,
+    }
+    pool_payload["candidate_pool_path"] = candidate_pool_module.save_candidate_pool_snapshot(
+        pool_payload,
+        keyword=keyword,
+        asset_type=requested_type,
+    )
+    return pool_payload
+
+
+def _load_candidate_pool_snapshot(candidate_pool_path: str, requested_type: str = "") -> Dict[str, Any]:
+    if not candidate_pool_path.strip():
+        raise ValueError("Candidate pool path is empty.")
+
+    target = Path(candidate_pool_path).expanduser().resolve()
+    if not target.exists():
+        raise FileNotFoundError(f"Candidate pool file does not exist: {target}")
+
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"Candidate pool file is not a JSON object: {target}")
+
+    candidates = payload.get("candidates") or []
+    if not isinstance(candidates, list) or not candidates:
+        raise RuntimeError(f"Candidate pool has no candidates: {target}")
+
+    loaded_type = str(payload.get("asset_type") or "").strip()
+    if requested_type and loaded_type and loaded_type != requested_type:
+        raise RuntimeError(
+            f"Candidate pool asset_type mismatch: expected '{requested_type}', got '{loaded_type}'."
+        )
+
+    normalized = dict(payload)
+    normalized["candidate_pool_path"] = str(target)
+    return normalized
+
+
+def _selected_index_for_candidates(candidates: List[Dict[str, Any]], requested_index: int) -> int:
+    if not candidates:
+        return 0
+    return min(max(int(requested_index or 0), 0), len(candidates) - 1)
+
+
+def _resolve_candidate_pool(args: argparse.Namespace, client: Any, online: Dict[str, Any]) -> Dict[str, Any]:
+    candidate_pool_path = str(getattr(args, "candidate_pool", "") or "").strip()
+    if candidate_pool_path:
+        candidate_pool = _load_candidate_pool_snapshot(candidate_pool_path, str(args.type))
+        candidates = candidate_pool.get("candidates") or []
+        selected_index = _selected_index_for_candidates(candidates, int(getattr(args, "index", 0) or 0))
+        selected_candidate = candidates[selected_index]
+        normalized = dict(candidate_pool)
+        normalized["selected_index"] = selected_index
+        normalized["selected_candidate"] = selected_candidate
+        return normalized
+
+    keyword = _resolve_keyword(args)
+    _prompt_orientation_if_needed(args)
+    return _build_candidate_pool(args, client, online, keyword)
+
+
+def _build_asset_info_from_candidate_pool(args: argparse.Namespace, candidate_pool: Dict[str, Any]) -> Dict[str, Any]:
+    candidates = candidate_pool.get("candidates") or []
+    if not candidates:
+        raise RuntimeError(
+            f"No candidates found for keyword '{candidate_pool.get('keyword') or ''}' with type '{args.type}'."
+        )
+
+    selected_index = _selected_index_for_candidates(candidates, int(candidate_pool.get("selected_index") or 0))
+    selected_candidate = candidate_pool.get("selected_candidate") or candidates[selected_index]
+    selected_item = selected_candidate.get("raw_item") or {}
+    common_attr = selected_item.get("common_attr") or {}
+
+    selected_cover_artifact = next(
+        (
+            item
+            for item in candidate_pool.get("cover_artifacts") or []
+            if str(item.get("resource_id") or "") == str(selected_candidate.get("resource_id") or "")
+        ),
+        None,
+    )
+    selected_title = (
+        selected_item.get("title")
+        or common_attr.get("title")
+        or selected_item.get("name")
+        or ""
+    )
+
+    return {
+        "keyword": str(candidate_pool.get("keyword") or ""),
+        "asset_type": args.type,
+        "search_type": candidate_pool.get("search_type") or _resolve_search_type(args.type),
+        "selected_index": selected_index,
+        "selected_title": selected_title,
+        "downloaded_path": "",
+        "media_kind": str(selected_candidate.get("media_kind") or ""),
+        "download_error": "",
+        "resource_id": _extract_primary_resource_id(selected_item),
+        "effect_id": _extract_primary_effect_id(selected_item),
+        "item_id": str(common_attr.get("id") or selected_item.get("id") or ""),
+        "selected_item": selected_item,
+        "depend_resource_list": _extract_depend_resources(selected_item),
+        "template_texts": _extract_selected_texts(selected_item),
+        "effect_adjust_params": _extract_effect_adjust_params(selected_item),
+        "transition_meta": _extract_transition_meta(selected_item),
+        "effect_duration_ms": _extract_special_effect_duration_ms(selected_item),
+        "candidate_pool_path": candidate_pool.get("candidate_pool_path", ""),
+        "expanded_keywords": candidate_pool.get("expanded_keywords") or [],
+        "candidate_pool": candidate_pool,
+        "cover_artifacts": candidate_pool.get("cover_artifacts") or [],
+        "selected_cover_artifact": selected_cover_artifact or {},
+        "selected_candidate_meta": {
+            key: value
+            for key, value in selected_candidate.items()
+            if key != "raw_item"
+        },
+    }
+
+
+def _candidate_to_manifest(asset_type: str, keyword: str, search_type: str, candidate: Dict[str, Any]) -> Dict[str, Any]:
+    item = candidate.get("raw_item") or {}
+    return {
+        "type": "effect" if search_type != "music" and search_type != "template" else search_type,
+        "asset_type": asset_type,
+        "keyword": keyword,
+        "items": [item],
+        "pagination": {},
+    }
+
+
+def _search_and_download_from_pool(args: argparse.Namespace) -> Dict[str, Any]:
+    online = _load_online_modules()
+    client = online["client_cls"](cookie_config=online["load_cookie_config"](args.cookie, args.cookie_config))
+    candidate_pool = _resolve_candidate_pool(args, client, online)
+    asset_info = _build_asset_info_from_candidate_pool(args, candidate_pool)
+
+    candidates = candidate_pool.get("candidates") or []
+    selected_index = int(asset_info.get("selected_index") or 0)
+    selected_candidate = candidates[selected_index]
+    manifest = _candidate_to_manifest(
+        args.type,
+        str(asset_info.get("keyword") or ""),
+        candidate_pool.get("search_type") or _resolve_search_type(args.type),
+        selected_candidate,
+    )
+
+    download_error = ""
+    saved_path = None
+    try:
+        saved_path = client.download_from_manifest(
+            manifest,
+            index=0,
+            output_dir=args.output_dir,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if not _is_logical_import_type(args.type):
+            raise
+        download_error = str(exc)
+
+    downloaded_path = str(Path(saved_path).resolve()) if saved_path else ""
+    downloaded_media_kind = _detect_local_media_kind(Path(downloaded_path)) if downloaded_path else ""
+    asset_info["downloaded_path"] = downloaded_path
+    asset_info["media_kind"] = downloaded_media_kind or str(asset_info.get("media_kind") or "")
+    asset_info["download_error"] = download_error
+    return asset_info
+
+
 def _emit_result(payload: Dict[str, Any], as_json: bool) -> None:
     cleaned_payload = payload
     if as_json:
@@ -461,6 +788,8 @@ def _emit_result(payload: Dict[str, Any], as_json: bool) -> None:
         print(f"SELECTED_TITLE|{data['selected_title']}")
     if data.get("media_kind"):
         print(f"MEDIA_KIND|{data['media_kind']}")
+    if data.get("candidate_pool_path"):
+        print(f"CANDIDATE_POOL_PATH|{data['candidate_pool_path']}")
     if data.get("downloaded_path"):
         print(f"RESULT_PATH|{data['downloaded_path']}")
     if data.get("project_name"):
@@ -494,64 +823,7 @@ def _fail(code: str, reason: str, data: Optional[Dict[str, Any]] = None) -> Dict
 
 
 def _search_and_download(args: argparse.Namespace) -> Dict[str, Any]:
-    online = _load_online_modules()
-    keyword = _resolve_keyword(args)
-    requested_type = args.type
-    search_type = _resolve_search_type(requested_type)
-    cookie_config = online["load_cookie_config"](args.cookie, args.cookie_config)
-    client = online["client_cls"](cookie_config=cookie_config)
-
-    payload = client.search(keyword, search_type, count=args.count, offset=0)
-    selected_index = _resolve_selected_index(
-        payload,
-        keyword,
-        args.index,
-        requested_type,
-        online["resolve_bridge_index"],
-    )
-    selected_item = (payload.get("items") or [])[selected_index]
-    selected_title = (
-        selected_item.get("title")
-        or (selected_item.get("common_attr") or {}).get("title")
-        or selected_item.get("name")
-        or ""
-    )
-    download_error = ""
-    saved_path = None
-    try:
-        saved_path = client.download_from_manifest(
-            payload,
-            index=selected_index,
-            output_dir=args.output_dir,
-        )
-    except Exception as exc:  # noqa: BLE001
-        if not _is_logical_import_type(requested_type):
-            raise
-        download_error = str(exc)
-
-    common_attr = selected_item.get("common_attr") or {}
-    downloaded_path = str(Path(saved_path).resolve()) if saved_path else ""
-    downloaded_media_kind = _detect_local_media_kind(Path(downloaded_path)) if downloaded_path else ""
-
-    return {
-        "keyword": keyword,
-        "asset_type": requested_type,
-        "search_type": search_type,
-        "selected_index": selected_index,
-        "selected_title": selected_title,
-        "downloaded_path": downloaded_path,
-        "media_kind": downloaded_media_kind,
-        "download_error": download_error,
-        "resource_id": _extract_primary_resource_id(selected_item),
-        "effect_id": _extract_primary_effect_id(selected_item),
-        "item_id": str(common_attr.get("id") or selected_item.get("id") or ""),
-        "selected_item": selected_item,
-        "depend_resource_list": _extract_depend_resources(selected_item),
-        "template_texts": _extract_selected_texts(selected_item),
-        "effect_adjust_params": _extract_effect_adjust_params(selected_item),
-        "transition_meta": _extract_transition_meta(selected_item),
-        "effect_duration_ms": _extract_special_effect_duration_ms(selected_item),
-    }
+    return _search_and_download_from_pool(args)
 
 
 def _load_draft_modules():
@@ -991,6 +1263,14 @@ def main() -> int:
         pass
 
     try:
+        if args.command == "build-candidate-pool":
+            online = _load_online_modules()
+            client = online["client_cls"](cookie_config=online["load_cookie_config"](args.cookie, args.cookie_config))
+            candidate_pool = _resolve_candidate_pool(args, client, online)
+            asset_info = _build_asset_info_from_candidate_pool(args, candidate_pool)
+            _emit_result(_ok("candidate_pool_ready", asset_info), args.json)
+            return 0
+
         if args.command == "resolve-online-asset":
             asset_info = _search_and_download(args)
             _emit_result(_ok("ok", asset_info), args.json)
